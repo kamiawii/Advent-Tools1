@@ -2,6 +2,9 @@ name: Build Advent Tools Play Store Bundle
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [PLAY_STORE_BUILD_TRIGGER.txt]
 
 jobs:
   release:
