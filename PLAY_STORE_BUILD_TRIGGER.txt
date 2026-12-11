@@ -1,1 +1,2 @@
-Trigger signed Play Store AAB build.
+Trigger signed Play Store AAB build with complete Campus Melodies hymnal.
+Build request: 2026-12-11T19:12Z
