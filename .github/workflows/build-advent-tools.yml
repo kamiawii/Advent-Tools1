@@ -10,23 +10,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Unpack app source
+        run: |
+          mkdir appsrc
+          unzip -q advent-tools-android0.zip -d appsrc
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+          cache-dependency-path: appsrc/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - name: Install dependencies
+        working-directory: appsrc
         run: npm ci
       - name: Sync Capacitor Android
+        working-directory: appsrc
         run: npx cap sync android
       - name: Build debug APK
-        working-directory: android
+        working-directory: appsrc/android
         run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: advent-tools-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: appsrc/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
