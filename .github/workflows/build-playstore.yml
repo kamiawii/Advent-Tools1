@@ -1,0 +1,110 @@
+name: Build Advent Tools Play Store Bundle
+
+on:
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack app source
+        run: |
+          mkdir appsrc
+          unzip -q advent-tools-android0.zip -d appsrc
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: appsrc/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies and sync Capacitor
+        working-directory: appsrc
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Update Android target for current Google Play requirement
+        run: |
+          sed -i "s/compileSdkVersion = 35/compileSdkVersion = 36/" appsrc/android/variables.gradle
+          sed -i "s/targetSdkVersion = 35/targetSdkVersion = 36/" appsrc/android/variables.gradle
+          sed -i "s/com.android.tools.build:gradle:8.7.2/com.android.tools.build:gradle:8.9.1/" appsrc/android/build.gradle
+
+      - name: Create one-time upload key
+        shell: bash
+        run: |
+          set -euo pipefail
+          STORE_PASS="$(openssl rand -hex 24)"
+          KEY_ALIAS="adventtools-upload"
+          echo "::add-mask::$STORE_PASS"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/advent-tools-upload.jks" \
+            -storepass "$STORE_PASS" \
+            -keypass "$STORE_PASS" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Advent Tools"
+          {
+            echo "KEYSTORE_FILE=advent-tools-upload.jks"
+            echo "KEY_ALIAS=$KEY_ALIAS"
+            echo "KEYSTORE_PASSWORD=$STORE_PASS"
+            echo "KEY_PASSWORD=$STORE_PASS"
+          } > "$RUNNER_TEMP/advent-tools-signing-details.txt"
+          echo "STORE_PASS=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+
+      - name: Build signed Play Store AAB
+        working-directory: appsrc/android
+        env:
+          STORE_PASS: ${{ env.STORE_PASS }}
+          KEY_ALIAS: ${{ env.KEY_ALIAS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon bundleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/advent-tools-upload.jks" \
+            -Pandroid.injected.signing.store.password="$STORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$STORE_PASS"
+
+      - name: Assemble private delivery package
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          cp appsrc/android/app/build/outputs/bundle/release/*.aab delivery/
+          cp "$RUNNER_TEMP/advent-tools-upload.jks" delivery/
+          cp "$RUNNER_TEMP/advent-tools-signing-details.txt" delivery/
+          cat > delivery/README.txt <<'EOF'
+          ADVENT TOOLS — GOOGLE PLAY FIRST RELEASE
+
+          Upload the .aab file to Google Play Console > Testing > Internal testing
+          (or Closed testing). On first upload, accept/enrol in Play App Signing.
+          Google Play will manage the app-signing key; this JKS is your upload key.
+
+          IMPORTANT: Keep advent-tools-upload.jks and advent-tools-signing-details.txt
+          in two safe backup locations. You need the same upload key for future
+          uploads unless you request an upload-key reset from Google Play.
+          Do not commit either file to GitHub or share them publicly.
+
+          App ID: com.adventtools.app
+          Version: 1.0 (versionCode 1)
+          Target SDK: 36
+          EOF
+          cd delivery
+          sha256sum *.aab > SHA256SUMS.txt
+          zip -q -r ../advent-tools-play-store-release.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: advent-tools-play-store-release
+          path: advent-tools-play-store-release.zip
+          if-no-files-found: error
+          retention-days: 30
